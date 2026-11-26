@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test -- --coverage
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: testes
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sobe API + PostgreSQL com Docker Compose
+        run: docker compose up -d --build --wait
+      - name: Fluxo completo contra a API rodando no Docker
+        run: |
+          set -e
+          API=http://localhost:3000
+          curl -sf -XPOST $API/pedidos -H 'content-type: application/json' \
+            -d '{"CodigoPedido":616,"NomePaciente":"ALEFHER MONTONI DE ALMEIDA","DataNascimento":"19970601","Sexo":"M","CodUnidade":104,"Exames":[{"CodigoItemPedido":930,"AccessionNumber":"930","Modalidade":"CR","NomeProcedimento":"RX ANTEBRACO ESQUERDO"}]}'
+          curl -sf -XPOST $API/documentos -H 'content-type: application/json' \
+            -d '{"CodigoDocumento":251,"CodigoPedido":616,"NomeDocumento":"PEDIDO","Documento":"SGVsbG8="}'
+          curl -sf -XPOST $API/exames -H 'content-type: application/json' \
+            -d '{"AccessionNumber":"930","NomePaciente":"ALEFHER MONTONI DE ALMEIDA","Modalidade":"CR","Status":"NOVO"}'
+          curl -sf $API/pedidos/616 | grep -q '"Integrado":true'
+          curl -sf $API/documentos/616 | grep -q '"ExamesVinculados":\["930"\]'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -XPOST $API/documentos -H 'content-type: application/json' \
+            -d '{"CodigoDocumento":251,"CodigoPedido":616,"NomeDocumento":"PEDIDO","Documento":"SGVsbG8="}')" = "409"
+          echo "Fluxo completo OK no Docker"
+      - name: Logs da API
+        if: always()
+        run: docker compose logs api
